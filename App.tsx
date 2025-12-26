@@ -9,7 +9,7 @@ import AdminDashboard from './components/AdminDashboard';
 import Login from './components/Login';
 import PaymentModal from './components/PaymentModal';
 import VirtualTours from './components/VirtualTours';
-import { initialHeritage, initialTours, initialUsers, initialPayments, Tour, PaymentRequest } from './services/db';
+import { db, Tour, PaymentRequest } from './services/db';
 
 const App: React.FC = () => {
   const [lang, setLang] = useState<Language>('pt');
@@ -17,26 +17,38 @@ const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<{name: string, price: string} | null>(null);
 
-  // Database State
-  const [dbHeritage, setDbHeritage] = useState<HeritageItem[]>(initialHeritage);
-  const [dbTours, setDbTours] = useState<Tour[]>(initialTours);
-  const [dbUsers, setDbUsers] = useState<User[]>(initialUsers);
-  const [dbPayments, setDbPayments] = useState<PaymentRequest[]>(initialPayments);
+  // Database States initialized from localStorage
+  const [dbHeritage, setDbHeritage] = useState<HeritageItem[]>([]);
+  const [dbTours, setDbTours] = useState<Tour[]>([]);
+  const [dbUsers, setDbUsers] = useState<User[]>([]);
+  const [dbPayments, setDbPayments] = useState<PaymentRequest[]>([]);
 
-  const handleLogin = (role: 'user' | 'admin') => {
-    const foundUser = dbUsers.find(u => u.role === role);
+  // Load Database on Mount
+  useEffect(() => {
+    setDbHeritage(db.getHeritage());
+    setDbTours(db.getTours());
+    setDbUsers(db.getUsers());
+    setDbPayments(db.getPayments());
+  }, []);
+
+  // Sync state changes to localStorage
+  useEffect(() => { if (dbHeritage.length > 0) db.setHeritage(dbHeritage); }, [dbHeritage]);
+  useEffect(() => { if (dbTours.length > 0) db.setTours(dbTours); }, [dbTours]);
+  useEffect(() => { if (dbUsers.length > 0) db.setUsers(dbUsers); }, [dbUsers]);
+  useEffect(() => { if (dbPayments.length > 0) db.setPayments(dbPayments); }, [dbPayments]);
+
+  const handleLogin = (credentials: { email: string, pass: string }) => {
+    const users = db.getUsers();
+    const foundUser = users.find(u => u.email === credentials.email && u.password === credentials.pass);
+    
     if (foundUser) {
-      setUser(foundUser);
-    } else {
-      // Fallback for demo
-      setUser({
-        id: Math.random().toString(),
-        name: role === 'admin' ? 'Admin Demo' : 'User Demo',
-        email: role === 'admin' ? 'admin@demo.ao' : 'user@demo.ao',
-        role: role
-      });
+      // Create a clean user object for the state without password
+      const { password, ...safeUser } = foundUser;
+      setUser(safeUser as User);
+      setActiveTab('home');
+      return true;
     }
-    setActiveTab('home');
+    return false;
   };
 
   const handleLogout = () => {
@@ -65,17 +77,30 @@ const App: React.FC = () => {
     if (!payment) return;
 
     // Update payment status
-    setDbPayments(prev => prev.map(p => p.id === paymentId ? { ...p, status: 'Aprovado' } : p));
+    const updatedPayments = dbPayments.map(p => p.id === paymentId ? { ...p, status: 'Aprovado' as const } : p);
+    setDbPayments(updatedPayments);
 
-    // Update user subscription
+    // Update user subscription in global user list
     const planType = payment.plan.toUpperCase() as PlanType;
-    setDbUsers(prev => prev.map(u => u.id === payment.userId ? {
+    const updatedUsers = dbUsers.map(u => u.id === payment.userId ? {
       ...u,
       subscription: {
         type: planType,
-        expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0] // +30 days
+        expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
       }
-    } : u));
+    } : u);
+    setDbUsers(updatedUsers);
+
+    // If current logged in user is the one getting approved, update current user state
+    if (user && user.id === payment.userId) {
+      setUser({
+        ...user,
+        subscription: {
+          type: planType,
+          expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+        }
+      });
+    }
   };
 
   const renderContent = () => {
@@ -109,8 +134,8 @@ const App: React.FC = () => {
         ) : <Login onLogin={handleLogin} />;
       case 'user':
         return user ? (
-          <div className="max-w-4xl mx-auto px-4 py-20">
-            <h2 className="text-3xl font-bold mb-8">{lang === 'pt' ? `Olá, ${user.name}` : `Hello, ${user.name}`}</h2>
+          <div className="max-w-4xl mx-auto px-4 py-20 animate-fade-in">
+            <h2 className="text-3xl font-black mb-8 text-gray-900">{lang === 'pt' ? `Painel de ${user.name}` : `${user.name}'s Panel`}</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
               <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
                 <h3 className="font-bold text-gray-400 uppercase text-xs mb-4 tracking-widest">{lang === 'pt' ? 'Minha Subscrição' : 'My Subscription'}</h3>
@@ -124,14 +149,19 @@ const App: React.FC = () => {
                 ) : (
                   <p className="text-gray-500">{lang === 'pt' ? 'Nenhuma subscrição ativa.' : 'No active subscription.'}</p>
                 )}
-                <button onClick={() => setActiveTab('pricing')} className="mt-6 bg-indigo-600 text-white px-6 py-2 rounded-xl text-xs font-bold hover:bg-indigo-700">{lang === 'pt' ? 'Explorar Planos' : 'Explore Plans'}</button>
+                <button onClick={() => setActiveTab('pricing')} className="mt-6 bg-indigo-600 text-white px-6 py-2 rounded-xl text-xs font-bold hover:bg-indigo-700 shadow-lg">{lang === 'pt' ? 'Explorar Planos' : 'Explore Plans'}</button>
+              </div>
+              <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
+                <h3 className="font-bold text-gray-400 uppercase text-xs mb-4 tracking-widest">{lang === 'pt' ? 'Dados da Conta' : 'Account Details'}</h3>
+                <p className="font-bold text-gray-900">{user.name}</p>
+                <p className="text-sm text-gray-500">{user.email}</p>
               </div>
             </div>
           </div>
         ) : <Login onLogin={handleLogin} />;
       case 'about':
         return (
-          <div className="max-w-4xl mx-auto px-4 py-20 text-center">
+          <div className="max-w-4xl mx-auto px-4 py-20 text-center animate-fade-in">
             <h2 className="text-5xl font-black mb-10 gradient-text">{lang === 'pt' ? 'Sobre o 360 Património' : 'About 360 Heritage'}</h2>
             <div className="space-y-6 text-lg text-gray-600 leading-relaxed text-left max-w-2xl mx-auto">
               <p>{lang === 'pt' ? 
