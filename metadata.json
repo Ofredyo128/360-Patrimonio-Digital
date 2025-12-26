@@ -1,0 +1,7 @@
+{
+  "name": "360 Património Digital",
+  "description": "Digitalizando o património nacional de Angola através de 3D e documentos históricos.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
